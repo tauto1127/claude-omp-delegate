@@ -34,3 +34,11 @@ test('persisted jobs cannot bypass the Codex selector and thinking contract',()=
  const job={version:1,id:'11111111-1111-4111-8111-111111111111',workspace:'/tmp',lockKey:'/tmp',status:'starting',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),sessionDir:'/tmp/sessions',executable:'/usr/bin/omp',modelRequested:'openai-codex/valid',workerNonce:'22222222-2222-4222-8222-222222222222',warnings:[]};
  for(const mutation of [{modelRequested:'other-provider/model'},{modelRequested:'@default'},{modelActual:'other-provider/model'},{thinking:'invented-level'}])assert.equal(jobSchema.safeParse({...job,...mutation}).success,false);
 });
+
+test('--fast and --no-fast map to a service tier without consuming the request',()=>{
+ assert.deepEqual(parseRunOptions('--fast fix it'),{serviceTier:'priority',text:'fix it'});
+ assert.deepEqual(parseRunOptions('--no-fast --thinking low fix it'),{serviceTier:'none',thinking:'low',text:'fix it'});
+ assert.throws(()=>parseRunOptions('--fast --no-fast x'),{code:'INVALID_INPUT'});
+ assert.equal(parseBriefOptions({...brief,goal:'--fast go'}).serviceTier,'priority');
+ assert.throws(()=>parseBriefOptions({...brief,goal:'--fast go',serviceTier:'none'}),{code:'INVALID_INPUT'});
+});

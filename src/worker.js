@@ -155,7 +155,7 @@ export async function runWorker(jobDir) {
     if (alreadyCancelled) {
       runResult = { status: 'cancelled', text: '', stderr: '', exitCode: null, verification: [], terminationConfirmed: true };
     } else {
-      runPromise = runOmpProcess({ executable: await workerExecutable(current.workspace, current.executable), cwd: current.workspace, sessionDir: current.sessionDir, sessionId: current.sessionId, sessionFile: current.sessionFile, prompt, model: current.modelRequested, thinking: current.thinking, signal: controller.signal, onEvent, onSpawn });
+      runPromise = runOmpProcess({ executable: await workerExecutable(current.workspace, current.executable), cwd: current.workspace, sessionDir: current.sessionDir, sessionId: current.sessionId, sessionFile: current.sessionFile, prompt, model: current.modelRequested, thinking: current.thinking, serviceTier: current.serviceTier, signal: controller.signal, onEvent, onSpawn });
       try { runResult = await runPromise; }
       catch (error) {
         finalFailure = errorObject(error);

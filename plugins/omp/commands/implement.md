@@ -1,12 +1,12 @@
 ---
 description: Delegate a new implementation to your existing OMP Codex harness
-argument-hint: [--model openai-codex/<id>] [--thinking <level>] <request>
+argument-hint: [--model openai-codex/<id>] [--thinking <level>] [--fast|--no-fast] <request>
 ---
 User arguments: $ARGUMENTS
 1. A request or a currently approved plan is required. If neither exists, ask once what to build and do not start. Claude writes the brief.
 2. Do not start in Plan mode; the user must ask again after leaving it. The MCP PreToolUse guard blocks the call and there is no shell fallback.
-3. Do not interpret or rewrite leading --model/--thinking options from the user. Pass them verbatim at the front of brief.goal together with the request. When using an approved plan, build goal as the verbatim option prefix plus the plan goal. The shared contracts parser validates and strips the options before start and stores the semantic goal and model/thinking. Duplicate, unknown, or conflicting options fail before start. Omitting the model uses OMP's @default; the provider is never swapped automatically.
-4. Build a strict brief {goal, decisions, writeScope, acceptance, constraints, verification, model?, thinking?}. Every list has at least one real item. Pass only the decisions the approved plan needs; never copy the transcript, tokens, or credentials. Include preserving the user's changes and real execution checks.
+3. Do not interpret or rewrite leading --model/--thinking/--fast/--no-fast options from the user. Pass them verbatim at the front of brief.goal together with the request. When using an approved plan, build goal as the verbatim option prefix plus the plan goal. The shared contracts parser validates and strips the options before start and stores the semantic goal and model/thinking/serviceTier. Duplicate, unknown, or conflicting options fail before start. Omitting the model uses OMP's @default; the provider is never swapped automatically.
+4. Build a strict brief {goal, decisions, writeScope, acceptance, constraints, verification, model?, thinking?, serviceTier?}. Every list has at least one real item. Pass only the decisions the approved plan needs; never copy the transcript, tokens, or credentials. Include preserving the user's changes and real execution checks.
 5. Call MCP omp_start({workspace, brief}). On WORKSPACE_BUSY, show the current card and suggest /omp:status or /omp:cancel. There is no queue, automatic retry, or detour to another workspace.
 
 ## After starting

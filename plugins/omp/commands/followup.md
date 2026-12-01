@@ -1,9 +1,9 @@
 ---
 description: Continue an existing OMP conversation with a new request
-argument-hint: [job UUID] [--model openai-codex/<id>] [--thinking <level>] <additional request>
+argument-hint: [job UUID] [--model openai-codex/<id>] [--thinking <level>] [--fast|--no-fast] <additional request>
 ---
 User arguments: $ARGUMENTS
-1. If there is no additional request, ask once. Read the first argument as jobId only when it is a UUID. Pass leading model/thinking options verbatim at the front of brief.goal, as in implement, and let the shared parser handle them. Only jobId is passed as a separate field.
+1. If there is no additional request, ask once. Read the first argument as jobId only when it is a UUID. Pass leading model/thinking/--fast/--no-fast options verbatim at the front of brief.goal, as in implement, and let the shared parser handle them. Only jobId is passed as a separate field.
 2. Read the earlier decisions from data.brief in omp_status/omp_result or from the brief artifact, and have Claude write a strict brief that adds the new goal and acceptance. Do not make the user re-enter every field.
 3. Do not start in Plan mode. Call MCP omp_followup({workspace, jobId?, brief}). Omitting jobId is allowed only when the workspace has exactly one resumable session.
 4. On AMBIGUOUS_SESSION, ask once with a selection UI that distinguishes candidates by goal, short ID, and model. Never pick the latest arbitrarily. On WORKSPACE_BUSY, show the current card.

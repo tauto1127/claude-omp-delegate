@@ -81,7 +81,7 @@ export async function validateSession(sessionDir,sessionId,sessionFile){
 /** @param {number} pgid */
 export function groupGone(pgid){try{process.kill(-pgid,0);return false;}catch(error){return /** @type {NodeJS.ErrnoException} */(error).code==='ESRCH';}}
 /** @typedef {{status:'completed'|'failed'|'cancelled',text:string,stderr:string,exitCode:number|null,sessionId?:string,sessionFile?:string,modelActual?:string,error?:{code:import('./contracts.js').ErrorCode,message:string},verification:Array<Record<string,unknown>>,terminationConfirmed:boolean}} RunResult */
-/** @param {{executable:string,cwd:string,sessionDir:string,sessionId?:string,sessionFile?:string,prompt:string,model?:string,thinking?:string,signal?:AbortSignal,onEvent?:(event:any)=>void|Promise<void>,onSpawn?:(pid:number)=>void,startupMs?:number,termMs?:number,killMs?:number}} options @returns {Promise<RunResult>} */
+/** @param {{executable:string,cwd:string,sessionDir:string,sessionId?:string,sessionFile?:string,prompt:string,model?:string,thinking?:string,serviceTier?:string,signal?:AbortSignal,onEvent?:(event:any)=>void|Promise<void>,onSpawn?:(pid:number)=>void,startupMs?:number,termMs?:number,killMs?:number}} options @returns {Promise<RunResult>} */
 export async function runOmpProcess(options){
  if(process.platform==='win32')throw new DelegateError('UNSUPPORTED_PLATFORM','Only macOS/Linux process groups are supported');
  const state=createEventState();
@@ -93,6 +93,7 @@ export async function runOmpProcess(options){
  if(options.sessionId){try{await validateSession(options.sessionDir,options.sessionId,options.sessionFile);}catch(error){return {...empty,status:'failed',error:{code:'RESUME_FAILED',message:String(error)}};}}
  const args=['-p','--mode','json','--no-title','--cwd',options.cwd,'--session-dir',options.sessionDir,'--model',options.model??'@default'];
  if(options.thinking)args.push('--thinking',options.thinking);
+ if(options.serviceTier)args.push('--service-tier',options.serviceTier);
  if(options.sessionId)args.push('--resume',options.sessionId);
  const child=spawn(options.executable,args,{cwd:options.cwd,env:{...process.env,OMP_DELEGATE_DEPTH:'1'},shell:false,detached:true,stdio:['pipe','pipe','pipe']});
  const decoder=new TextDecoder('utf-8',{fatal:true});let buffer=Buffer.allocUnsafe(4096);let bufferedBytes=0;let stdoutEof=false;let stderrClosed=false;let exited=false;let closed=false;let code=null;let terminating=false;let forced=false;let signalDiagnostic='';let groupRetired=false;let stdoutChain=Promise.resolve();

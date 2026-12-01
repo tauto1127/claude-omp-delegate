@@ -161,10 +161,10 @@ All commands resolve the current workspace to an absolute path and pass it expli
 
 | Command | Purpose | Important behavior |
 | --- | --- | --- |
-| `/omp:implement [--model openai-codex/<id>] [--thinking <level>] <request>` | Start a new OMP job from a Claude-authored brief. | Requires a request or an approved plan; Plan mode blocks the start; no queue or automatic retry. |
+| `/omp:implement [--model openai-codex/<id>] [--thinking <level>] [--fast\|--no-fast] <request>` | Start a new OMP job from a Claude-authored brief. | Requires a request or an approved plan; Plan mode blocks the start; no queue or automatic retry. |
 | `/omp:status` | Show the active job and the five most recent jobs for the workspace. | Read-only and available after switching Claude profiles; an empty list is normal. |
 | `/omp:result [job UUID]` | Review a terminal job. | Shows change/evidence/caution/next-action groups and artifact paths; omitted UUID means the most recent terminal job. |
-| `/omp:followup [job UUID] [--model ...] [--thinking ...] <additional request>` | Resume an existing OMP session with a new job record. | Omitted UUID is allowed only when exactly one resumable session exists; ambiguity is presented for selection; no fresh-session fallback. |
+| `/omp:followup [job UUID] [--model ...] [--thinking ...] [--fast\|--no-fast] <additional request>` | Resume an existing OMP session with a new job record. | Omitted UUID is allowed only when exactly one resumable session exists; ambiguity is presented for selection; no fresh-session fallback. |
 | `/omp:cancel [job UUID]` | Request cancellation of an active job. | Omitted UUID means the only active job; cancellation does not undo changes and is not the same as confirmed termination. |
 | `/omp:doctor` | Diagnose installation and stale-worker state. | Read-only with respect to the workspace and external configuration, but may initialize plugin-owned state/config on first use. |
 
@@ -178,6 +178,7 @@ Per-command overrides are:
 
 - `--model openai-codex/<id>` — an exact provider/id selector.
 - `--thinking off|minimal|low|medium|high|xhigh|max|auto` — an OMP-supported thinking level.
+- `--fast` — fast mode: runs OMP with `--service-tier priority`, which may consume more of your usage allowance. `--no-fast` passes `--service-tier none`. Without either flag no tier is passed and OMP's own configuration applies; a follow-up inherits its parent's choice.
 
 The selected model and observed actual provider/model are retained in the job card when OMP reports them. This plugin does not maintain a price table, choose a “cheap” model, alter global OMP defaults, or promise a cost/performance ranking.
 

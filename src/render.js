@@ -84,6 +84,7 @@ function safeJobData(job, details) {
     modelRequested: job.modelRequested,
     ...(job.modelActual ? { modelActual: job.modelActual } : {}),
     ...(job.thinking ? { thinking: job.thinking } : {}),
+    ...(job.serviceTier ? { serviceTier: job.serviceTier } : {}),
     ...(job.sessionId ? { sessionId: job.sessionId } : {}),
     ...(job.parentJobId ? { parentJobId: job.parentJobId } : {}),
     activity: job.activity ?? messages().noActivity,

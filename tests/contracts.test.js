@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {briefSchema,toolSchemas,parseRunOptions,resolveModel,parseBriefOptions,jobSchema} from '../src/contracts.js';
+import {briefSchema,toolSchemas,parseRunOptions,resolveModel,parseBriefOptions,jobSchema,trailingOptionWarning} from '../src/contracts.js';
 const brief={goal:'Implement clamp',decisions:'Throw on invalid range',writeScope:['clamp.js'],acceptance:['Bounds'],constraints:['Preserve dirty files'],verification:['node clamp.js']};
 test('reject incomplete brief and unknown mutating input',()=>{
  assert.throws(()=>briefSchema.parse({...brief,acceptance:[]}));
@@ -41,4 +41,13 @@ test('--fast and --no-fast map to a service tier without consuming the request',
  assert.throws(()=>parseRunOptions('--fast --no-fast x'),{code:'INVALID_INPUT'});
  assert.equal(parseBriefOptions({...brief,goal:'--fast go'}).serviceTier,'priority');
  assert.throws(()=>parseBriefOptions({...brief,goal:'--fast go',serviceTier:'none'}),{code:'INVALID_INPUT'});
+});
+
+test('empty request after options is rejected plainly; trailing options produce a warning',()=>{
+ assert.throws(()=>parseBriefOptions({...brief,goal:'--fast'}),{code:'INVALID_INPUT',message:/request is empty/});
+ assert.throws(()=>parseBriefOptions({...brief,goal:'--model openai-codex/gpt-6-luna --thinking low'}),{message:/request is empty/});
+ assert.match(trailingOptionWarning('fix it --fast'),/--fast at the end/);
+ assert.match(trailingOptionWarning('fix it --thinking'),/--thinking at the end/);
+ assert.equal(trailingOptionWarning('implement the --fast option'),undefined);
+ assert.equal(trailingOptionWarning('fix it'),undefined);
 });

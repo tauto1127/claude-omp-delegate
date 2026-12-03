@@ -87,6 +87,14 @@ export function parseRunOptions(input){
  }
  result.text=rest;return result;
 }
+/** Options are only recognised at the very front of the request. A trailing one is kept as request text,
+ * so tell the user instead of silently ignoring it.
+ * @param {string} goal @returns {string|undefined}
+ */
+export function trailingOptionWarning(goal){
+ const match=/(?:^|\s)(--(?:model|thinking|fast|no-fast))\s*$/.exec(goal);
+ return match?match[1]+' at the end of the request is treated as request text, not as an option; options are only read at the very front.':undefined;
+}
 /** Normalize the slash command's verbatim leading options at the jobs boundary.
  * Structured MCP callers may also supply model/thinking; conflicting values fail.
  * @param {Brief} brief @returns {Brief}
@@ -94,6 +102,7 @@ export function parseRunOptions(input){
 export function parseBriefOptions(brief){
  try{
   const base=briefSchema.parse(brief);const parsed=parseRunOptions(base.goal);
+  if(!parsed.text.trim())throw new DelegateError('INVALID_INPUT','The request is empty after the leading options (--model/--thinking/--fast/--no-fast); write the task after them.');
   if(base.model&&parsed.model&&base.model!==parsed.model)throw new DelegateError('INVALID_INPUT','Conflicting model overrides');
   if(base.thinking&&parsed.thinking&&base.thinking!==parsed.thinking)throw new DelegateError('INVALID_INPUT','Conflicting thinking overrides');
   if(base.serviceTier&&parsed.serviceTier&&base.serviceTier!==parsed.serviceTier)throw new DelegateError('INVALID_INPUT','Conflicting service tier overrides');

@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
 import { access, chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { DelegateError, LIMITS, OMP_ALLOW_UNSUPPORTED_ENV, TERMINAL, classifyOmpVersion, briefSchema, parseBriefOptions, jobIdSchema, jobSchema, resolveModel, workspaceSchema } from './contracts.js';
+import { DelegateError, LIMITS, OMP_ALLOW_UNSUPPORTED_ENV, TERMINAL, classifyOmpVersion, briefSchema, parseBriefOptions, trailingOptionWarning, jobIdSchema, jobSchema, resolveModel, workspaceSchema } from './contracts.js';
 import { validateSession } from './runner.js';
 
 const MODE_DIR = 0o700;
@@ -424,6 +424,8 @@ async function recoverStaleMutationLock(jobDir) {
 }
 /** @param {string} jobDir */
 async function initializeJobFiles(jobDir) { await secureDirectory(jobDir); await writeTextAtomic(pathForJob(jobDir, EVENTS_FILE), ''); await writeTextAtomic(pathForJob(jobDir, STDERR_FILE), ''); }
+/** @param {import('./contracts.js').Brief} brief */
+function goalWarnings(brief) { const warning = trailingOptionWarning(brief.goal); return warning ? [warning] : []; }
 /** @param {string} workspace @param {import('./contracts.js').Brief} brief @param {string} [parentJobId] @param {string} [sessionDir] @param {string} [sessionId] @param {string} [modelOverride] @param {string} [thinkingOverride] */
 async function createJob(workspace, brief, parentJobId, sessionDir, sessionId, modelOverride, thinkingOverride) {
   if (process.env.OMP_DELEGATE_DEPTH === '1') throw failure('RECURSION_BLOCKED', 'OMP delegation is already running at depth 1');
@@ -432,7 +434,7 @@ async function createJob(workspace, brief, parentJobId, sessionDir, sessionId, m
   const model = await resolveJobModel(layout.workspace, executableInfo.executable, modelOverride ?? parsedBrief.data.model ?? '@default', thinkingOverride ?? parsedBrief.data.thinking);
   const id = crypto.randomUUID(); const nonce = crypto.randomUUID(); const jobDir = path.join(layout.jobsRoot, id); const temporaryDir = path.join(layout.jobsRoot, '.job-' + id + '.tmp'); const actualSessionDir = sessionDir ?? path.join(jobDir, 'sessions'); const temporarySessionDir = sessionDir ?? path.join(temporaryDir, 'sessions');
   const baseline = await snapshotWorkspace(layout.workspace); const now = new Date().toISOString();
-  /** @type {import('./contracts.js').Job} */ const job = { version: VERSION, id, workspace: layout.workspace, lockKey: layout.lockKey, status: 'starting', createdAt: now, updatedAt: now, ...(sessionId ? { sessionId } : {}), sessionDir: actualSessionDir, ...(parentJobId ? { parentJobId } : {}), executable: executableInfo.executable, modelRequested: model.model, ompVersion: executableInfo.version, ...(model.thinking ? { thinking: model.thinking } : {}), ...(parsedBrief.data.serviceTier ? { serviceTier: parsedBrief.data.serviceTier } : {}), workerNonce: nonce, warnings: [...executableInfo.versionWarnings], activity: 'waiting for detached worker' };
+  /** @type {import('./contracts.js').Job} */ const job = { version: VERSION, id, workspace: layout.workspace, lockKey: layout.lockKey, status: 'starting', createdAt: now, updatedAt: now, ...(sessionId ? { sessionId } : {}), sessionDir: actualSessionDir, ...(parentJobId ? { parentJobId } : {}), executable: executableInfo.executable, modelRequested: model.model, ompVersion: executableInfo.version, ...(model.thinking ? { thinking: model.thinking } : {}), ...(parsedBrief.data.serviceTier ? { serviceTier: parsedBrief.data.serviceTier } : {}), workerNonce: nonce, warnings: [...executableInfo.versionWarnings, ...goalWarnings(parsedBrief.data)], activity: 'waiting for detached worker' };
   let lockAcquired = false;
   try {
     await mkdir(temporaryDir, { mode: MODE_DIR }); await chmod(temporaryDir, MODE_DIR); await secureDirectory(temporarySessionDir); await initializeJobFiles(temporaryDir); await writeJsonAtomic(pathForJob(temporaryDir, 'brief.json'), parsedBrief.data); await writeJsonAtomic(pathForJob(temporaryDir, BASELINE_FILE), baseline); await writeJsonAtomic(pathForJob(temporaryDir, 'job.json'), job);
@@ -507,7 +509,7 @@ async function createFollowupJob(workspace, brief, parent) {
   const id = crypto.randomUUID(); const nonce = crypto.randomUUID(); const jobDir = path.join(layout.jobsRoot, id); const temporaryDir = path.join(layout.jobsRoot, '.job-' + id + '.tmp'); let spawnedWorker = false; let published = false; let lockAcquired = false;
   try {
     await mkdir(temporaryDir, { mode: MODE_DIR }); await chmod(temporaryDir, MODE_DIR); await initializeJobFiles(temporaryDir); const baseline = await snapshotWorkspace(layout.workspace); const now = new Date().toISOString();
-    /** @type {import('./contracts.js').Job} */ const job = { version: VERSION, id, workspace: layout.workspace, lockKey: layout.lockKey, status: 'starting', createdAt: now, updatedAt: now, sessionId: parent.sessionId, sessionDir: parent.sessionDir, sessionFile: parent.sessionFile, ompVersion: executableInfo.version, executable: executableInfo.executable, modelRequested: model.model, ...(model.thinking ? { thinking: model.thinking } : {}), ...(brief.serviceTier ? { serviceTier: brief.serviceTier } : {}), parentJobId: parent.id, workerNonce: nonce, warnings: [...executableInfo.versionWarnings], activity: 'waiting for detached worker' };
+    /** @type {import('./contracts.js').Job} */ const job = { version: VERSION, id, workspace: layout.workspace, lockKey: layout.lockKey, status: 'starting', createdAt: now, updatedAt: now, sessionId: parent.sessionId, sessionDir: parent.sessionDir, sessionFile: parent.sessionFile, ompVersion: executableInfo.version, executable: executableInfo.executable, modelRequested: model.model, ...(model.thinking ? { thinking: model.thinking } : {}), ...(brief.serviceTier ? { serviceTier: brief.serviceTier } : {}), parentJobId: parent.id, workerNonce: nonce, warnings: [...executableInfo.versionWarnings, ...goalWarnings(brief)], activity: 'waiting for detached worker' };
     await writeJsonAtomic(pathForJob(temporaryDir, 'brief.json'), brief); await writeJsonAtomic(pathForJob(temporaryDir, BASELINE_FILE), baseline); await writeJsonAtomic(pathForJob(temporaryDir, 'job.json'), job); await acquireLock(layout.workspace, nonce, id, layout.lockKey); lockAcquired = true; await rename(temporaryDir, jobDir); published = true;
     const child = await spawnWorker(jobDir, layout.workspace); spawnedWorker = true; return await waitReady(jobDir, nonce, child);
   } catch (error) {

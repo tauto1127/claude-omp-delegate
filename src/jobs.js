@@ -217,6 +217,12 @@ async function findGitRoot(workspace) {
   if (result.code !== 0 || !result.stdout.trim()) return workspace;
   try { return await realpath(result.stdout.trim().split(/\r?\n/)[0]); } catch { return workspace; }
 }
+/** Parallel (read-only lane) jobs lock a per-job key under the git root instead of the shared root lock. */
+const LANE_DIR = '.omp-delegate-lane';
+/** @param {string} root @param {string} jobId */
+function laneKey(root, jobId) { return path.join(root, LANE_DIR, jobId); }
+/** @param {string} root @param {string} key */
+function lockKeyBelongs(root, key) { return key === root || key.startsWith(path.join(root, LANE_DIR) + path.sep); }
 /** @param {string} [root] */
 async function stateRoot(root = process.env.OMP_DELEGATE_STATE_DIR) {
   const configured = root ?? path.join(os.homedir(), '.local', 'state', 'claude-omp-delegate');
@@ -339,22 +345,22 @@ async function waitForLockOwner(lockFile) {
 }
 /** @param {string} workspace @param {string} nonce @param {string} jobId @param {string} lockKey */
 async function acquireLock(workspace, nonce, jobId, lockKey) {
-  const layout = await layoutForWorkspace(workspace);
-  try { await mkdir(layout.lockDir, { mode: MODE_DIR }); await chmod(layout.lockDir, MODE_DIR); }
+  const layout = await layoutForWorkspace(workspace); const lockDir = path.join(layout.locksRoot, hash(lockKey));
+  try { await mkdir(lockDir, { mode: MODE_DIR }); await chmod(lockDir, MODE_DIR); }
   catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') { const lockFile = path.join(layout.lockDir, LOCK_FILE); const owner = await waitForLockOwner(lockFile); throw failure('WORKSPACE_BUSY', 'Workspace already has an active OMP job', owner); }
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') { const lockFile = path.join(lockDir, LOCK_FILE); const owner = await waitForLockOwner(lockFile); throw failure('WORKSPACE_BUSY', 'Workspace already has an active OMP job', owner); }
     throw failure('STATE_CORRUPT', 'Cannot acquire workspace lock', error);
   }
   try {
     const metadata = { version: VERSION, nonce, jobId, lockKey, pid: process.pid, createdAt: new Date().toISOString() };
-    await writeJsonAtomic(path.join(layout.lockDir, LOCK_FILE), metadata);
+    await writeJsonAtomic(path.join(lockDir, LOCK_FILE), metadata);
   } catch (error) { throw error; }
   return layout;
 }
 /** @param {string} workspace @param {string} lockKey @param {string} nonce */
 async function releaseLock(workspace, lockKey, nonce) {
-  const resolvedWorkspace = await resolveWorkspace(workspace); const layout = await layoutForWorkspace(resolvedWorkspace); if (layout.lockKey !== lockKey) throw failure('STATE_CORRUPT', 'Persisted lock key does not match the current workspace root');
-  const lockDir = path.join(layout.locksRoot, layout.lockHash); const lockFile = path.join(lockDir, LOCK_FILE);
+  const resolvedWorkspace = await resolveWorkspace(workspace); const layout = await layoutForWorkspace(resolvedWorkspace); if (!lockKeyBelongs(layout.lockKey, lockKey)) throw failure('STATE_CORRUPT', 'Persisted lock key does not match the current workspace root');
+  const lockDir = path.join(layout.locksRoot, hash(lockKey)); const lockFile = path.join(lockDir, LOCK_FILE);
   let owner;
   try { owner = parseLockOwner(await readJson(lockFile), lockFile); }
   catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT' || (error instanceof DelegateError && /** @type {NodeJS.ErrnoException|undefined} */ (error.details)?.code === 'ENOENT')) return false; throw error; }
@@ -375,7 +381,7 @@ async function readJobFromDir(jobDir) {
 }
 /** @param {import('./contracts.js').Job} job @param {{workspace:string,lockKey:string,jobsRoot:string}} layout @param {string} jobDir */
 async function validateJobIdentity(job, layout, jobDir) {
-  if (job.workspace !== layout.workspace || job.lockKey !== layout.lockKey || path.resolve(jobDir) !== path.join(layout.jobsRoot, job.id)) throw failure('STATE_CORRUPT', 'Persisted job identity does not match its workspace layout: ' + job.id);
+  if (job.workspace !== layout.workspace || !lockKeyBelongs(layout.lockKey, job.lockKey) || path.resolve(jobDir) !== path.join(layout.jobsRoot, job.id)) throw failure('STATE_CORRUPT', 'Persisted job identity does not match its workspace layout: ' + job.id);
   const sessionDir = path.resolve(job.sessionDir); const relativeSession = path.relative(layout.jobsRoot, sessionDir);
   if (!relativeSession || relativeSession === '..' || relativeSession.startsWith('..' + path.sep) || path.isAbsolute(relativeSession)) throw failure('STATE_CORRUPT', 'Session directory is outside this workspace state: ' + job.sessionDir);
   await assertSecurePath(sessionDir);
@@ -433,14 +439,14 @@ async function createJob(workspace, brief, parentJobId, sessionDir, sessionId, m
   const layout = await makeLayout(workspace); const executableInfo = await discoverExecutable(layout.workspace);
   const model = await resolveJobModel(layout.workspace, executableInfo.executable, modelOverride ?? parsedBrief.data.model ?? '@default', thinkingOverride ?? parsedBrief.data.thinking);
   const id = crypto.randomUUID(); const nonce = crypto.randomUUID(); const jobDir = path.join(layout.jobsRoot, id); const temporaryDir = path.join(layout.jobsRoot, '.job-' + id + '.tmp'); const actualSessionDir = sessionDir ?? path.join(jobDir, 'sessions'); const temporarySessionDir = sessionDir ?? path.join(temporaryDir, 'sessions');
-  const baseline = await snapshotWorkspace(layout.workspace); const now = new Date().toISOString();
-  /** @type {import('./contracts.js').Job} */ const job = { version: VERSION, id, workspace: layout.workspace, lockKey: layout.lockKey, status: 'starting', createdAt: now, updatedAt: now, ...(sessionId ? { sessionId } : {}), sessionDir: actualSessionDir, ...(parentJobId ? { parentJobId } : {}), executable: executableInfo.executable, modelRequested: model.model, ompVersion: executableInfo.version, ...(model.thinking ? { thinking: model.thinking } : {}), ...(parsedBrief.data.serviceTier ? { serviceTier: parsedBrief.data.serviceTier } : {}), workerNonce: nonce, warnings: [...executableInfo.versionWarnings, ...goalWarnings(parsedBrief.data)], activity: 'waiting for detached worker' };
+  const baseline = await snapshotWorkspace(layout.workspace); const now = new Date().toISOString(); const lockKey = parsedBrief.data.parallel ? laneKey(layout.lockKey, id) : layout.lockKey;
+  /** @type {import('./contracts.js').Job} */ const job = { version: VERSION, id, workspace: layout.workspace, lockKey, status: 'starting', createdAt: now, updatedAt: now, ...(sessionId ? { sessionId } : {}), sessionDir: actualSessionDir, ...(parentJobId ? { parentJobId } : {}), executable: executableInfo.executable, modelRequested: model.model, ompVersion: executableInfo.version, ...(model.thinking ? { thinking: model.thinking } : {}), ...(parsedBrief.data.serviceTier ? { serviceTier: parsedBrief.data.serviceTier } : {}), workerNonce: nonce, warnings: [...executableInfo.versionWarnings, ...goalWarnings(parsedBrief.data)], activity: 'waiting for detached worker' };
   let lockAcquired = false;
   try {
     await mkdir(temporaryDir, { mode: MODE_DIR }); await chmod(temporaryDir, MODE_DIR); await secureDirectory(temporarySessionDir); await initializeJobFiles(temporaryDir); await writeJsonAtomic(pathForJob(temporaryDir, 'brief.json'), parsedBrief.data); await writeJsonAtomic(pathForJob(temporaryDir, BASELINE_FILE), baseline); await writeJsonAtomic(pathForJob(temporaryDir, 'job.json'), job);
-    await acquireLock(layout.workspace, nonce, id, layout.lockKey); lockAcquired = true; await rename(temporaryDir, jobDir);
+    await acquireLock(layout.workspace, nonce, id, lockKey); lockAcquired = true; await rename(temporaryDir, jobDir);
   } catch (error) {
-    await removeOwn(temporaryDir).catch(() => {}); if (lockAcquired) await releaseLock(layout.workspace, layout.lockKey, nonce).catch(() => {}); if (error instanceof DelegateError) throw error; throw failure('STATE_CORRUPT', 'Cannot initialize job state', error);
+    await removeOwn(temporaryDir).catch(() => {}); if (lockAcquired) await releaseLock(layout.workspace, lockKey, nonce).catch(() => {}); if (error instanceof DelegateError) throw error; throw failure('STATE_CORRUPT', 'Cannot initialize job state', error);
   }
   return { job, jobDir, executableInfo, brief: parsedBrief.data, baseline, layout };
 }
@@ -499,23 +505,23 @@ export async function followupJob(options) {
   const layout = await layoutForWorkspace(workspace);
   const previousBrief = await readSchemaJson(path.join(layout.jobsRoot, parent.id, 'brief.json'), briefSchema);
   const parsed = briefSchema.safeParse(options.brief); if (!parsed.success) throw failure('INVALID_INPUT', 'Invalid follow-up brief', parsed.error.issues);
-  const merged = previousBrief ? { ...parsed.data, decisions: previousBrief.decisions + '\n\nFollow-up: ' + parsed.data.decisions, writeScope: [...new Set([...previousBrief.writeScope, ...parsed.data.writeScope])], acceptance: [...new Set([...previousBrief.acceptance, ...parsed.data.acceptance])], constraints: [...new Set([...previousBrief.constraints, ...parsed.data.constraints])], verification: [...new Set([...previousBrief.verification, ...parsed.data.verification])], model: parsed.data.model ?? parent.modelRequested, thinking: parsed.data.thinking ?? parent.thinking, serviceTier: parsed.data.serviceTier ?? parent.serviceTier } : parsed.data;
+  const merged = previousBrief ? { ...parsed.data, decisions: previousBrief.decisions + '\n\nFollow-up: ' + parsed.data.decisions, writeScope: [...new Set([...previousBrief.writeScope, ...parsed.data.writeScope])], acceptance: [...new Set([...previousBrief.acceptance, ...parsed.data.acceptance])], constraints: [...new Set([...previousBrief.constraints, ...parsed.data.constraints])], verification: [...new Set([...previousBrief.verification, ...parsed.data.verification])], model: parsed.data.model ?? parent.modelRequested, thinking: parsed.data.thinking ?? parent.thinking, serviceTier: parsed.data.serviceTier ?? parent.serviceTier, parallel: parsed.data.parallel ?? previousBrief.parallel } : parsed.data;
   return await createFollowupJob(workspace, merged, parent);
 }
 /** @param {string} workspace @param {import('./contracts.js').Brief} brief @param {import('./contracts.js').Job} parent */
 async function createFollowupJob(workspace, brief, parent) {
-  const layout = await makeLayout(workspace); if (layout.workspace !== parent.workspace || layout.lockKey !== parent.lockKey) throw failure('INVALID_INPUT', 'Parent job belongs to another workspace');
+  const layout = await makeLayout(workspace); if (layout.workspace !== parent.workspace || !lockKeyBelongs(layout.lockKey, parent.lockKey)) throw failure('INVALID_INPUT', 'Parent job belongs to another workspace');
   const executableInfo = await discoverExecutable(layout.workspace); const model = await resolveJobModel(layout.workspace, executableInfo.executable, brief.model ?? parent.modelRequested, brief.thinking ?? parent.thinking);
-  const id = crypto.randomUUID(); const nonce = crypto.randomUUID(); const jobDir = path.join(layout.jobsRoot, id); const temporaryDir = path.join(layout.jobsRoot, '.job-' + id + '.tmp'); let spawnedWorker = false; let published = false; let lockAcquired = false;
+  const id = crypto.randomUUID(); const nonce = crypto.randomUUID(); const jobDir = path.join(layout.jobsRoot, id); const temporaryDir = path.join(layout.jobsRoot, '.job-' + id + '.tmp'); let spawnedWorker = false; let published = false; let lockAcquired = false; const lockKey = brief.parallel ? laneKey(layout.lockKey, id) : layout.lockKey;
   try {
     await mkdir(temporaryDir, { mode: MODE_DIR }); await chmod(temporaryDir, MODE_DIR); await initializeJobFiles(temporaryDir); const baseline = await snapshotWorkspace(layout.workspace); const now = new Date().toISOString();
-    /** @type {import('./contracts.js').Job} */ const job = { version: VERSION, id, workspace: layout.workspace, lockKey: layout.lockKey, status: 'starting', createdAt: now, updatedAt: now, sessionId: parent.sessionId, sessionDir: parent.sessionDir, sessionFile: parent.sessionFile, ompVersion: executableInfo.version, executable: executableInfo.executable, modelRequested: model.model, ...(model.thinking ? { thinking: model.thinking } : {}), ...(brief.serviceTier ? { serviceTier: brief.serviceTier } : {}), parentJobId: parent.id, workerNonce: nonce, warnings: [...executableInfo.versionWarnings, ...goalWarnings(brief)], activity: 'waiting for detached worker' };
-    await writeJsonAtomic(pathForJob(temporaryDir, 'brief.json'), brief); await writeJsonAtomic(pathForJob(temporaryDir, BASELINE_FILE), baseline); await writeJsonAtomic(pathForJob(temporaryDir, 'job.json'), job); await acquireLock(layout.workspace, nonce, id, layout.lockKey); lockAcquired = true; await rename(temporaryDir, jobDir); published = true;
+    /** @type {import('./contracts.js').Job} */ const job = { version: VERSION, id, workspace: layout.workspace, lockKey, status: 'starting', createdAt: now, updatedAt: now, sessionId: parent.sessionId, sessionDir: parent.sessionDir, sessionFile: parent.sessionFile, ompVersion: executableInfo.version, executable: executableInfo.executable, modelRequested: model.model, ...(model.thinking ? { thinking: model.thinking } : {}), ...(brief.serviceTier ? { serviceTier: brief.serviceTier } : {}), parentJobId: parent.id, workerNonce: nonce, warnings: [...executableInfo.versionWarnings, ...goalWarnings(brief)], activity: 'waiting for detached worker' };
+    await writeJsonAtomic(pathForJob(temporaryDir, 'brief.json'), brief); await writeJsonAtomic(pathForJob(temporaryDir, BASELINE_FILE), baseline); await writeJsonAtomic(pathForJob(temporaryDir, 'job.json'), job); await acquireLock(layout.workspace, nonce, id, lockKey); lockAcquired = true; await rename(temporaryDir, jobDir); published = true;
     const child = await spawnWorker(jobDir, layout.workspace); spawnedWorker = true; return await waitReady(jobDir, nonce, child);
   } catch (error) {
     if (!spawnedWorker) {
       if (published) await terminalizeWorkerFailure(jobDir, nonce, error).catch(() => {});
-      else { await removeOwn(temporaryDir).catch(() => {}); if (lockAcquired) await releaseLock(layout.workspace, layout.lockKey, nonce).catch(() => {}); }
+      else { await removeOwn(temporaryDir).catch(() => {}); if (lockAcquired) await releaseLock(layout.workspace, lockKey, nonce).catch(() => {}); }
     }
     throw error;
   }
@@ -627,7 +633,7 @@ async function recoverTerminalLock(job) {
     await releaseLock(current.workspace, current.lockKey, current.workerNonce); return current;
   }));
 }
-/** @param {{workspace:string,lockKey:string,jobsRoot:string,lockDir:string,stateRoot:string}} layout */
+/** @param {{workspace:string,lockKey:string,jobsRoot:string,locksRoot:string,stateRoot:string}} layout */
 async function inspectPrepublished(layout) {
   const entries = await readdir(layout.jobsRoot, { withFileTypes: true }); const diagnostics = [];
   for (const entry of entries) {
@@ -635,23 +641,23 @@ async function inspectPrepublished(layout) {
     const temporaryDir = path.join(layout.jobsRoot, entry.name); const jobFile = path.join(temporaryDir, 'job.json');
     /** @type {import('./contracts.js').Job} */ let job;
     try { job = /** @type {import('./contracts.js').Job} */ (await readSchemaJson(jobFile, jobSchema)); } catch (error) { diagnostics.push({ temporaryDir, recoveryEligible: false, reason: 'temporary job metadata is incomplete or corrupt', error: String(error) }); continue; }
-    const lockFile = path.join(layout.lockDir, LOCK_FILE); let owner;
+    const lockFile = path.join(layout.locksRoot, hash(job.lockKey), LOCK_FILE); let owner;
     try { owner = parseLockOwner(await readJson(lockFile), lockFile); } catch { diagnostics.push({ id: job.id, temporaryDir, recoveryEligible: false, reason: 'workspace lock metadata is unavailable or corrupt' }); continue; }
     const unclaimed = job.status === 'starting' && job.ownerPid === undefined && job.childPgid === undefined && job.heartbeatAt === undefined;
-    const ownerProbe = probePid(/** @type {number} */ (owner.pid)); const stale = Date.now() - Date.parse(job.createdAt) >= LIMITS.staleMs; const matches = owner.nonce === job.workerNonce && owner.jobId === job.id && job.workspace === layout.workspace && job.lockKey === layout.lockKey;
+    const ownerProbe = probePid(/** @type {number} */ (owner.pid)); const stale = Date.now() - Date.parse(job.createdAt) >= LIMITS.staleMs; const matches = owner.nonce === job.workerNonce && owner.jobId === job.id && job.workspace === layout.workspace && lockKeyBelongs(layout.lockKey, job.lockKey);
     const reasons = []; if (!matches) reasons.push('lock/job identity mismatch'); if (!unclaimed) reasons.push('worker ownership or child identity was claimed'); if (!stale) reasons.push('temporary job is not stale'); if (ownerProbe.alive) reasons.push('initiating PID is alive'); if (ownerProbe.unknown) reasons.push('initiating PID existence is uncertain');
     diagnostics.push({ id: job.id, temporaryDir, status: job.status, ownerPid: owner.pid, stale, recoveryEligible: matches && unclaimed && stale && !ownerProbe.alive && !ownerProbe.unknown, reasons });
   }
   return diagnostics;
 }
-/** @param {{workspace:string,lockKey:string,jobsRoot:string,lockDir:string,stateRoot:string}} layout @param {string} jobId */
+/** @param {{workspace:string,lockKey:string,jobsRoot:string,locksRoot:string,stateRoot:string}} layout @param {string} jobId */
 async function recoverPrepublished(layout, jobId) {
-  const temporaryDir = path.join(layout.jobsRoot, '.job-' + jobId + '.tmp'); const job = await readSchemaJson(path.join(temporaryDir, 'job.json'), jobSchema); const lockFile = path.join(layout.lockDir, LOCK_FILE); const owner = parseLockOwner(await readJson(lockFile), lockFile);
-  if (job.id !== jobId || job.workspace !== layout.workspace || job.lockKey !== layout.lockKey || owner.nonce !== job.workerNonce || owner.jobId !== job.id) throw failure('RECOVERY_UNSAFE', 'Pre-publication job or lock identity changed');
+  const temporaryDir = path.join(layout.jobsRoot, '.job-' + jobId + '.tmp'); const job = await readSchemaJson(path.join(temporaryDir, 'job.json'), jobSchema); const lockFile = path.join(layout.locksRoot, hash(job.lockKey), LOCK_FILE); const owner = parseLockOwner(await readJson(lockFile), lockFile);
+  if (job.id !== jobId || job.workspace !== layout.workspace || !lockKeyBelongs(layout.lockKey, job.lockKey) || owner.nonce !== job.workerNonce || owner.jobId !== job.id) throw failure('RECOVERY_UNSAFE', 'Pre-publication job or lock identity changed');
   if (job.status !== 'starting' || job.ownerPid !== undefined || job.childPgid !== undefined || job.heartbeatAt !== undefined) throw failure('RECOVERY_UNSAFE', 'Pre-publication worker ownership was claimed');
   if (Date.now() - Date.parse(job.createdAt) < LIMITS.staleMs) throw failure('RECOVERY_UNSAFE', 'Pre-publication job is not stale');
   const ownerProbe = probePid(/** @type {number} */ (owner.pid)); if (ownerProbe.alive || ownerProbe.unknown) throw failure('RECOVERY_UNSAFE', 'Initiating process is alive or cannot be identified');
-  const cancelled = await readCancel(temporaryDir, job.workerNonce); await removeOwn(temporaryDir); await releaseLock(layout.workspace, layout.lockKey, /** @type {string} */ (owner.nonce));
+  const cancelled = await readCancel(temporaryDir, job.workerNonce); await removeOwn(temporaryDir); await releaseLock(layout.workspace, job.lockKey, /** @type {string} */ (owner.nonce));
   return { status: cancelled ? 'cancelled' : 'interrupted', jobId, prepublication: true, message: cancelled ? 'Recovered an abandoned pre-publication cancellation; no worker was allowed to spawn.' : 'Recovered an abandoned pre-publication job; no worker was allowed to spawn.' };
 }
 /** @param {{workspace:string,recover?:string}} options */

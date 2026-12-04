@@ -12,11 +12,11 @@ test('classifies OMP versions against the compatibility range', () => {
   assert.deepEqual(OMP_COMPAT.tested.map((version) => classifyOmpVersion(version).status), OMP_COMPAT.tested.map(() => 'tested'));
   assert.deepEqual(classifyOmpVersion('18.3.9'), { status: 'untested', accepted: true, warning: 'OMP 18.3.9 is inside the supported range but has no recorded host verification (tested: ' + OMP_COMPAT.tested.join(', ') + ').' });
   assert.deepEqual(classifyOmpVersion('18.9.0').accepted, true);
-  for (const version of ['18.2.11', '19.0.0', '20.1.0', '18.3', 'garbage']) {
+  for (const version of ['18.2.11', '20.0.0', '21.1.0', '18.3', 'garbage']) {
     const verdict = classifyOmpVersion(version);
     assert.deepEqual([verdict.status, verdict.accepted], ['unsupported', false], version);
   }
-  const forced = classifyOmpVersion('19.0.0', true);
+  const forced = classifyOmpVersion('20.0.0', true);
   assert.deepEqual([forced.status, forced.accepted], ['unsupported', true]);
   assert.match(forced.warning ?? '', new RegExp(OMP_ALLOW_UNSUPPORTED_ENV + '=1'));
 });
@@ -50,15 +50,15 @@ test('doctor accepts a newer in-range OMP and reports the actual version with a 
 });
 
 test('doctor refuses an out-of-range OMP with install guidance, and the override downgrades it to a warning', async () => {
-  await withFakeOmp('omp/19.0.0', {}, async (workspace) => {
+  await withFakeOmp('omp/20.0.0', {}, async (workspace) => {
     const error = await doctor({ workspace }).then(() => undefined, (caught) => caught);
     assert.equal(error?.code, 'VERSION_UNSUPPORTED');
     const rendered = renderError(error);
     assert.deepEqual(rendered.nextActions.filter((action) => action.includes('https://omp.sh/install')).length, 1);
     assert.deepEqual(rendered.nextActions.filter((action) => action.includes(OMP_ALLOW_UNSUPPORTED_ENV + '=1')).length, 1);
   });
-  await withFakeOmp('omp/19.0.0', { allow: true }, async (workspace) => {
+  await withFakeOmp('omp/20.0.0', { allow: true }, async (workspace) => {
     const report = await doctor({ workspace });
-    assert.deepEqual([report.ompVersion, report.ompVersionStatus], ['19.0.0', 'unsupported']);
+    assert.deepEqual([report.ompVersion, report.ompVersionStatus], ['20.0.0', 'unsupported']);
   });
 });

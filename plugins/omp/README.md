@@ -11,7 +11,7 @@ This plugin lets Claude Code hand an approved implementation brief to your local
 | `/omp:result [id]` | Change / verification / caution / next-action card with tokens, OMP cost estimate, and artifact paths. Completion is not treated as acceptance. |
 | `/omp:followup [id] <request>` | Resumes the same OMP session as a new job. Never falls back to a fresh session. |
 | `/omp:cancel [id]` | Records a cancellation and reports `cancelled` only after the OMP process group has exited. Changes are not rolled back. |
-| `/omp:doctor` | Checks platform, OMP executable and version (18.3.0 ≤ v < 19.0.0), hooks, shared state, and stale jobs. |
+| `/omp:doctor` | Checks platform, OMP executable and version (18.3.0 ≤ v < 20.0.0), hooks, shared state, and stale jobs. |
 
 Cards are English by default and Korean when `OMP_DELEGATE_LANG=ko` or the system locale is Korean.
 

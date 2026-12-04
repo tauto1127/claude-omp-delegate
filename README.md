@@ -96,13 +96,13 @@ claude plugin update omp@claude-omp-delegate
 | macOS or Linux | `uname -s` prints `Darwin` or `Linux` | Windows is intentionally unsupported (process-group handling). |
 | Node.js 20+ | `node --version` | Install Node.js 20 or newer. |
 | Claude Code with plugin support | `claude plugin --help` | Update Claude Code (`claude update`). The archive plugin source was verified with Claude Code 2.1.283. |
-| OMP (oh-my-pi) 18.3.0 or newer, below 19.0.0, on `PATH` | `omp --version` prints `omp/18.x.y` | `curl -fsSL https://omp.sh/install \| sh` (or `brew install can1357/tap/omp`, `bun install -g @oh-my-pi/pi-coding-agent`). See [oh-my-pi](https://github.com/can1357/oh-my-pi). |
+| OMP (oh-my-pi) 18.3.0 or newer, below 20.0.0, on `PATH` | `omp --version` prints `omp/18.x.y` or `omp/19.x.y` | `curl -fsSL https://omp.sh/install \| sh` (or `brew install can1357/tap/omp`, `bun install -g @oh-my-pi/pi-coding-agent`). See [oh-my-pi](https://github.com/can1357/oh-my-pi). |
 | OMP signed in, default model resolving to `openai-codex/<id>` | `omp` works interactively in any repo | Sign in through OMP itself. This plugin never logs in or picks an account for you. |
 
 ### OMP version policy
 
 - **Tested** versions have recorded real-host evidence: `18.3.0`, `18.3.2`. Doctor shows `(검증됨)`.
-- Any other version from `18.3.0` up to (but excluding) `19.0.0` runs normally, with a warning that it has no recorded host verification yet.
+- Any other version from `18.3.0` up to (but excluding) `20.0.0` runs normally, with a warning that it has no recorded host verification yet.
 - Versions outside that range are refused with install/upgrade guidance. To run one anyway, start Claude with `OMP_DELEGATE_ALLOW_UNSUPPORTED_OMP=1`; every job then carries a warning.
 - A daily CI job classifies the newest published OMP, so the maintainer sees an out-of-range release before users do.
 
@@ -161,7 +161,7 @@ All commands resolve the current workspace to an absolute path and pass it expli
 
 | Command | Purpose | Important behavior |
 | --- | --- | --- |
-| `/omp:implement [--model openai-codex/<id>] [--thinking <level>] [--fast\|--no-fast] <request>` | Start a new OMP job from a Claude-authored brief. | Requires a request or an approved plan; Plan mode blocks the start; no queue or automatic retry. |
+| `/omp:implement [--model openai-codex/<id>] [--thinking <level>] [--fast\|--no-fast] [--parallel] <request>` | Start a new OMP job from a Claude-authored brief. | Requires a request or an approved plan; Plan mode blocks the start; no queue or automatic retry. |
 | `/omp:status` | Show the active job and the five most recent jobs for the workspace. | Read-only and available after switching Claude profiles; an empty list is normal. |
 | `/omp:result [job UUID]` | Review a terminal job. | Shows change/evidence/caution/next-action groups and artifact paths; omitted UUID means the most recent terminal job. |
 | `/omp:followup [job UUID] [--model ...] [--thinking ...] [--fast\|--no-fast] <additional request>` | Resume an existing OMP session with a new job record. | Omitted UUID is allowed only when exactly one resumable session exists; ambiguity is presented for selection; no fresh-session fallback. |
@@ -179,6 +179,7 @@ Per-command overrides are:
 - `--model openai-codex/<id>` — an exact provider/id selector.
 - `--thinking off|minimal|low|medium|high|xhigh|max|auto` — an OMP-supported thinking level.
 - `--fast` — fast mode: runs OMP with `--service-tier priority`, which may consume more of your usage allowance. `--no-fast` passes `--service-tier none`. Without either flag no tier is passed and OMP's own configuration applies; a follow-up inherits its parent's choice.
+- `--parallel` — run this job in its own lock lane instead of the exclusive workspace lock, so several parallel jobs (and one exclusive job) can run in the same workspace at once. Meant for read-only investigations; a parallel job must not write files another running job also touches (the changed-file evidence is a whole-workspace diff and will include the other jobs' changes). Pass a job UUID to status/result/cancel/followup when more than one job is active. Follow-ups inherit the parent's lane.
 
 The selected model and observed actual provider/model are retained in the job card when OMP reports them. This plugin does not maintain a price table, choose a “cheap” model, alter global OMP defaults, or promise a cost/performance ranking.
 

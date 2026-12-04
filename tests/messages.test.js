@@ -30,7 +30,7 @@ async function inLocale(lang, run) {
 
 test('English cards contain no Hangul and keep machine fields identical to Korean cards', async () => {
   const doctorInput = { status: 'ok', executable: '/opt/omp', ompVersion: '18.3.2', ompVersionStatus: 'tested', warnings: [], active: [] };
-  const error = Object.assign(new Error('OMP 19.0.0 is outside the supported range'), { code: 'VERSION_UNSUPPORTED' });
+  const error = Object.assign(new Error('OMP 20.0.0 is outside the supported range'), { code: 'VERSION_UNSUPPORTED' });
   const cards = async () => [renderDoctor(doctorInput), renderError(error), await renderStatus([])];
   const [en, ko] = [await inLocale('en', cards), await inLocale('ko', cards)];
   for (const envelope of en) assert.doesNotMatch(JSON.stringify(envelope.summary) + JSON.stringify(envelope.nextActions) + JSON.stringify(envelope.warnings), /[가-힣]/);

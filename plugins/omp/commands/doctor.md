@@ -1,7 +1,7 @@
 ---
 description: Diagnose the OMP executable, shared state, and permission guard
 ---
-Call MCP omp_doctor({workspace}) and show the executable path, the OMP version policy (18.3.0 or newer, below 19.0.0, tested or not), shared config/state permissions, hook status, and orphaned-job diagnostics. On first use it may create the shared state directory and record the verified executable path in config.json. Existing OMP/Claude settings and authentication are not changed. Never print auth tokens or the full environment. macOS/Linux only.
+Call MCP omp_doctor({workspace}) and show the executable path, the OMP version policy (18.3.0 or newer, below 20.0.0, tested or not), shared config/state permissions, hook status, and orphaned-job diagnostics. On first use it may create the shared state directory and record the verified executable path in config.json. Existing OMP/Claude settings and authentication are not changed. Never print auth tokens or the full environment. macOS/Linux only.
 Other tools' authentication warnings are reported as-is; never log in, switch accounts, or update anything on the user's behalf.
 Only on an explicit orphan-recovery request, run node "${CLAUDE_PLUGIN_ROOT}/runtime/cli.js" doctor --workspace <safely quoted absolute cwd> --recover <validated UUID>. Recovery requires no PID, a stale heartbeat, child group ESRCH, and a matching nonce; there is no automatic rerun or uncertain kill. For default-model changes, point to OMP's own /models and config; never overwrite global settings here.
 

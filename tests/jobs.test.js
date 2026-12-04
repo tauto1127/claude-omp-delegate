@@ -167,6 +167,29 @@ test('independent clients serialize one workspace lock and share one state root'
   } finally { await cleanup(value); }
 });
 
+test('parallel jobs run side by side in one workspace while an exclusive job still blocks a second exclusive job', async () => {
+  const value = await setup();
+  try {
+    const parallelBrief = { ...briefFor('hold'), parallel: true };
+    const first = await startJob({ workspace: value.workspace, brief: parallelBrief });
+    const second = await startJob({ workspace: value.workspace, brief: parallelBrief });
+    assert.notEqual(first.id, second.id);
+    const exclusive = await startJob({ workspace: value.workspace, brief: briefFor('hold') });
+    const blocked = await startJob({ workspace: value.workspace, brief: briefFor('hold') }).then(() => undefined, (error) => error);
+    assert.equal(blocked?.code, 'WORKSPACE_BUSY');
+    const active = (await listJobs({ workspace: value.workspace })).filter((job) => !['completed', 'failed', 'cancelled', 'interrupted'].includes(job.status));
+    assert.equal(active.length, 3);
+    for (const job of [first, second, exclusive]) {
+      await requestCancel({ workspace: value.workspace, jobId: job.id });
+      assert.equal((await waitForJob({ workspace: value.workspace, jobId: job.id, timeoutMs: 30000 })).status, 'cancelled');
+    }
+    // Locks are released: a new exclusive job can start again.
+    const again = await startJob({ workspace: value.workspace, brief: briefFor('hold') });
+    await requestCancel({ workspace: value.workspace, jobId: again.id });
+    assert.equal((await waitForJob({ workspace: value.workspace, jobId: again.id, timeoutMs: 30000 })).status, 'cancelled');
+  } finally { await cleanup(value); }
+});
+
 test('atomic job writes stay valid JSON while a worker is running', async () => {
   const value = await setup();
   const marker = path.join(value.markerDir, 'ready');

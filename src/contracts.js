@@ -5,7 +5,7 @@ import path from 'node:path';
  * Any other version inside [min, belowMajor.0.0) runs with a warning; versions outside the range are refused
  * unless OMP_DELEGATE_ALLOW_UNSUPPORTED_OMP=1, which downgrades the refusal to a warning.
  */
-export const OMP_COMPAT = Object.freeze({ min: '18.3.0', belowMajor: 19, tested: Object.freeze(['18.3.0', '18.3.2']) });
+export const OMP_COMPAT = Object.freeze({ min: '18.3.0', belowMajor: 20, tested: Object.freeze(['18.3.0', '18.3.2', '19.4.3']) });
 export const OMP_ALLOW_UNSUPPORTED_ENV = 'OMP_DELEGATE_ALLOW_UNSUPPORTED_OMP';
 export const OMP_INSTALL_HINTS = Object.freeze([
   'Install or update OMP: curl -fsSL https://omp.sh/install | sh',
@@ -44,7 +44,7 @@ export const workspaceSchema = z.string().min(1).refine(path.isAbsolute, 'worksp
 export const jobIdSchema = z.string().uuid();
 export const modelSchema = z.string().regex(/^openai-codex\/[A-Za-z0-9][A-Za-z0-9._-]*$/, 'Only exact openai-codex/<id> selectors are allowed');
 const text = z.string().trim().min(1);
-export const briefSchema = z.object({goal:text,decisions:text,writeScope:z.array(text).min(1),acceptance:z.array(text).min(1),constraints:z.array(text).min(1),verification:z.array(text).min(1),model:modelSchema.optional(),thinking:z.enum(THINKING).optional(),serviceTier:z.enum(SERVICE_TIERS).optional()}).strict();
+export const briefSchema = z.object({goal:text,decisions:text,writeScope:z.array(text).min(1),acceptance:z.array(text).min(1),constraints:z.array(text).min(1),verification:z.array(text).min(1),model:modelSchema.optional(),thinking:z.enum(THINKING).optional(),serviceTier:z.enum(SERVICE_TIERS).optional(),parallel:z.boolean().optional()}).strict();
 export const toolSchemas = {
  omp_start:z.object({workspace:workspaceSchema,brief:briefSchema}).strict(),
  omp_followup:z.object({workspace:workspaceSchema,jobId:jobIdSchema.optional(),brief:briefSchema}).strict(),
@@ -67,7 +67,7 @@ export class DelegateError extends Error {
  */
 export function parseRunOptions(input){
  let rest=(Array.isArray(input)?input.join(' '):input).trimStart();
- /** @type {{model?:string,thinking?:typeof THINKING[number],serviceTier?:typeof SERVICE_TIERS[number],text:string}} */
+ /** @type {{model?:string,thinking?:typeof THINKING[number],serviceTier?:typeof SERVICE_TIERS[number],parallel?:boolean,text:string}} */
  const result={text:''};const seen=new Set();
  while(rest.startsWith('--')){
   const match=/^(--[^\s]+)(?:\s+([^\s]+))?([\s\S]*)$/.exec(rest);
@@ -76,6 +76,11 @@ export function parseRunOptions(input){
   if(flag==='--fast'||flag==='--no-fast'){
    if(seen.has('--fast'))throw new DelegateError('INVALID_INPUT','Duplicate option: '+flag);
    seen.add('--fast');result.serviceTier=flag==='--fast'?'priority':'none';
+   rest=rest.slice(flag.length).trimStart();continue;
+  }
+  if(flag==='--parallel'){
+   if(seen.has(flag))throw new DelegateError('INVALID_INPUT','Duplicate option: '+flag);
+   seen.add(flag);result.parallel=true;
    rest=rest.slice(flag.length).trimStart();continue;
   }
   if(flag!=='--model'&&flag!=='--thinking')throw new DelegateError('INVALID_INPUT','Unknown option: '+flag);
@@ -92,7 +97,7 @@ export function parseRunOptions(input){
  * @param {string} goal @returns {string|undefined}
  */
 export function trailingOptionWarning(goal){
- const match=/(?:^|\s)(--(?:model|thinking|fast|no-fast))\s*$/.exec(goal);
+ const match=/(?:^|\s)(--(?:model|thinking|fast|no-fast|parallel))\s*$/.exec(goal);
  return match?match[1]+' at the end of the request is treated as request text, not as an option; options are only read at the very front.':undefined;
 }
 /** Normalize the slash command's verbatim leading options at the jobs boundary.
@@ -102,11 +107,11 @@ export function trailingOptionWarning(goal){
 export function parseBriefOptions(brief){
  try{
   const base=briefSchema.parse(brief);const parsed=parseRunOptions(base.goal);
-  if(!parsed.text.trim())throw new DelegateError('INVALID_INPUT','The request is empty after the leading options (--model/--thinking/--fast/--no-fast); write the task after them.');
+  if(!parsed.text.trim())throw new DelegateError('INVALID_INPUT','The request is empty after the leading options (--model/--thinking/--fast/--no-fast/--parallel); write the task after them.');
   if(base.model&&parsed.model&&base.model!==parsed.model)throw new DelegateError('INVALID_INPUT','Conflicting model overrides');
   if(base.thinking&&parsed.thinking&&base.thinking!==parsed.thinking)throw new DelegateError('INVALID_INPUT','Conflicting thinking overrides');
   if(base.serviceTier&&parsed.serviceTier&&base.serviceTier!==parsed.serviceTier)throw new DelegateError('INVALID_INPUT','Conflicting service tier overrides');
-  return briefSchema.parse({...base,serviceTier:parsed.serviceTier??base.serviceTier,goal:parsed.text,model:parsed.model??base.model,thinking:parsed.thinking??base.thinking});
+  return briefSchema.parse({...base,serviceTier:parsed.serviceTier??base.serviceTier,parallel:parsed.parallel??base.parallel,goal:parsed.text,model:parsed.model??base.model,thinking:parsed.thinking??base.thinking});
  }catch(error){if(error instanceof DelegateError)throw error;throw new DelegateError('INVALID_INPUT',String(error));}
 }
 

@@ -1,6 +1,6 @@
 # Architecture
 
-`claude-omp-delegate` is a local integration between Claude Code and an already installed OMP executable inside the supported range (`OMP_COMPAT` in `src/contracts.js`: 18.3.0 up to, not including, 19.0.0). The architecture keeps planning/review in Claude and implementation execution in OMP, with a durable job boundary between them.
+`claude-omp-delegate` is a local integration between Claude Code and an already installed OMP executable inside the supported range (`OMP_COMPAT` in `src/contracts.js`: 18.3.0 up to, not including, 20.0.0). The architecture keeps planning/review in Claude and implementation execution in OMP, with a durable job boundary between them.
 
 ## Responsibilities
 
